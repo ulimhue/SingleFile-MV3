@@ -1,0 +1,58 @@
+name: Build CRX
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-crx:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build the production bundles
+        run: ./build.sh
+
+      - name: Prepare the extension directory
+        run: |
+          mkdir -p .staging
+          cp manifest.json .staging/
+          cp -R lib _locales src .staging/
+
+      - name: Write the CRX signing key
+        env:
+          CRX_PEM: ${{ secrets.CRX_PEM }}
+        run: |
+          if [ -z "$CRX_PEM" ]; then
+            echo "CRX_PEM secret is not configured" >&2
+            exit 1
+          fi
+          if printf '%s' "$CRX_PEM" | grep -q -- '-----BEGIN'; then
+            printf '%s' "$CRX_PEM" > crx.pem
+          else
+            printf '%s' "$CRX_PEM" | base64 -d > crx.pem
+          fi
+          test -s crx.pem
+
+      - name: Pack the CRX3 extension
+        run: npx --yes crx3@2.0.0 -p crx.pem -o singlefile-extension.crx -- .staging
+
+      - name: Upload the CRX artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: singlefile-extension-crx
+          path: singlefile-extension.crx
+          archive: false
+          if-no-files-found: error
