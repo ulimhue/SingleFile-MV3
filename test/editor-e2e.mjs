@@ -32,15 +32,16 @@ const FILENAME_CAPTURE_SCRIPT = "(() => {" +
 	"}" +
 	"window.__savedFilename = undefined;" +
 	"})()";
-// Records the hash the editor sends for the proof of existence when a save ends, and takes it out
-// of the message: the background would post it to the proof service, which a test must not call.
+// Records the hash the editor sends for the proof of existence, with the file or when the save ends,
+// and takes it out of the message: the background would post it to the proof service, which a test
+// must not call.
 const PROOF_CAPTURE_SCRIPT = "(() => {" +
 	"const sendMessage = chrome.runtime.sendMessage.bind(chrome.runtime);" +
 	"window.__proofHash = undefined;" +
 	"chrome.runtime.sendMessage = (...args) => {" +
 	"const message = args[0];" +
-	"if (message && message.method == \"downloads.end\") {" +
-	"window.__proofHash = message.hash || \"\";" +
+	"if (message && (message.method == \"downloads.download\" || message.method == \"downloads.end\")) {" +
+	"window.__proofHash = window.__proofHash || message.hash || \"\";" +
 	"args[0] = { ...message, hash: null };" +
 	"}" +
 	"return sendMessage(...args);" +
@@ -845,7 +846,8 @@ async function run() {
 	// Without the password of the frame, the editor asks for it in its own dialog, where the field
 	// is masked, and it asks once although every entry is encrypted. The message below is the one
 	// the frame sends when another archive replaces the protected one: it makes the editor forget.
-	await evalInPage("window.postMessage(JSON.stringify({ method: \"onPassword\" }), \"*\")");
+	// It comes from the frame, the editor listens to no other window.
+	await evalInFrame("window.parent.postMessage(JSON.stringify({ method: \"onPassword\" }), \"*\")");
 	clearDownloadDir();
 	await evalInPage("document.querySelector('.save-page-button').dispatchEvent(new MouseEvent('mouseup'))");
 	await waitFor(() => evalInPage("document.querySelector('.password-dialog').open || undefined"), "the editor asks for the password in its dialog");
@@ -950,7 +952,7 @@ async function run() {
 		const { targetId: viewerTargetId } = await cdp.Target.createTarget({ url: baseURL + VIEWER_PAGE_PATH + "?" + (compressed ? "compressed&" : "") + "blobURI=" + blobURI });
 		const { sessionId: viewerSessionId } = await cdp.Target.attachToTarget({ targetId: viewerTargetId, flatten: true });
 		const evalInViewer = async expression => (await cdp.Runtime.evaluate({ expression }, viewerSessionId)).result.value;
-		await poll(() => evalInViewer("document.body && document.body.innerText.includes(" + JSON.stringify(expectedText) + ")"), 10000);
+		await poll(() => evalInViewer("Boolean(document.body) && document.body.innerText.includes(" + JSON.stringify(expectedText) + ")"), 10000);
 		await assertEquals("viewer displays the " + label, () => evalInViewer("document.body.innerText.includes(" + JSON.stringify(expectedText) + ")"), true);
 		await assertEquals("viewer runs no script of the " + label, () => evalInViewer("document.documentElement.dataset.scriptRan || \"\""), "");
 		await cdp.Target.closeTarget({ targetId: viewerTargetId });
